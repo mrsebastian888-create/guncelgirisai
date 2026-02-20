@@ -232,7 +232,7 @@ async def root():
 
 @api_router.post("/status", response_model=StatusCheck)
 async def create_status_check(input: StatusCheckCreate):
-    if not db:
+    if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
     status_obj = StatusCheck(**input.model_dump())
     doc = status_obj.model_dump()
@@ -242,7 +242,7 @@ async def create_status_check(input: StatusCheckCreate):
 
 @api_router.get("/status", response_model=List[StatusCheck])
 async def get_status_checks():
-    if not db:
+    if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
     status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
     for check in status_checks:
@@ -255,7 +255,7 @@ async def get_status_checks():
 # ---------------------------------------------------------------------------
 @api_router.post("/sites", response_model=SiteConfig)
 async def create_site(input: SiteConfigCreate):
-    if not db:
+    if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
     site = SiteConfig(**input.model_dump())
     doc = site.model_dump()
@@ -265,7 +265,7 @@ async def create_site(input: SiteConfigCreate):
 
 @api_router.get("/sites", response_model=List[SiteConfig])
 async def list_sites():
-    if not db:
+    if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
     sites = await db.sites.find({}, {"_id": 0}).to_list(1000)
     for s in sites:
@@ -275,7 +275,7 @@ async def list_sites():
 
 @api_router.get("/sites/{domain}", response_model=SiteConfig)
 async def get_site(domain: str):
-    if not db:
+    if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
     site = await db.sites.find_one({"domain": domain}, {"_id": 0})
     if not site:
@@ -286,7 +286,7 @@ async def get_site(domain: str):
 
 @api_router.delete("/sites/{domain}")
 async def delete_site(domain: str):
-    if not db:
+    if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
     result = await db.sites.delete_one({"domain": domain})
     if result.deleted_count == 0:
