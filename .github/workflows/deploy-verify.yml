@@ -1,0 +1,108 @@
+name: Deploy Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_url:
+        description: "Frontend URL to verify"
+        required: true
+        type: string
+      backend_url:
+        description: "Backend URL to verify"
+        required: true
+        type: string
+  workflow_run:
+    workflows: ["Backend Tests", "Frontend Build"]
+    types: [completed]
+    branches: [main]
+
+env:
+  FRONTEND_URL: ${{ inputs.frontend_url || vars.FRONTEND_URL || '' }}
+  BACKEND_URL: ${{ inputs.backend_url || vars.BACKEND_URL || '' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+
+    steps:
+      - name: Check required URLs
+        run: |
+          if [ -z "$FRONTEND_URL" ] || [ -z "$BACKEND_URL" ]; then
+            echo "::error::FRONTEND_URL and BACKEND_URL must be set (via inputs or repository variables)"
+            exit 1
+          fi
+          echo "Frontend: $FRONTEND_URL"
+          echo "Backend:  $BACKEND_URL"
+
+      - name: Verify Frontend (HTTP 200)
+        id: frontend
+        run: |
+          HTTP_CODE=$(curl -sL -o /dev/null -w "%{http_code}" --max-time 15 "$FRONTEND_URL")
+          echo "status=$HTTP_CODE" >> "$GITHUB_OUTPUT"
+          if [ "$HTTP_CODE" -eq 200 ]; then
+            echo "Frontend OK ($HTTP_CODE)"
+          else
+            echo "::error::Frontend returned $HTTP_CODE"
+          fi
+
+      - name: Verify Backend /health (HTTP 200)
+        id: health
+        run: |
+          RESP=$(curl -sf --max-time 10 "$BACKEND_URL/health" 2>&1) || RESP="UNREACHABLE"
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BACKEND_URL/health")
+          echo "status=$HTTP_CODE" >> "$GITHUB_OUTPUT"
+          echo "body=$RESP" >> "$GITHUB_OUTPUT"
+          echo "/health -> $HTTP_CODE"
+          echo "$RESP" | python3 -m json.tool 2>/dev/null || echo "$RESP"
+
+      - name: Verify Backend /db-check (HTTP 200)
+        id: dbcheck
+        run: |
+          RESP=$(curl -sf --max-time 10 "$BACKEND_URL/db-check" 2>&1) || RESP="UNREACHABLE"
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BACKEND_URL/db-check")
+          echo "status=$HTTP_CODE" >> "$GITHUB_OUTPUT"
+          echo "body=$RESP" >> "$GITHUB_OUTPUT"
+          echo "/db-check -> $HTTP_CODE"
+          echo "$RESP" | python3 -m json.tool 2>/dev/null || echo "$RESP"
+
+      - name: Generate Report
+        if: always()
+        run: |
+          FE="${{ steps.frontend.outputs.status }}"
+          HE="${{ steps.health.outputs.status }}"
+          DB="${{ steps.dbcheck.outputs.status }}"
+
+          PASS_ICON="✅"
+          FAIL_ICON="❌"
+
+          fe_icon=$( [ "$FE" = "200" ] && echo "$PASS_ICON" || echo "$FAIL_ICON" )
+          he_icon=$( [ "$HE" = "200" ] && echo "$PASS_ICON" || echo "$FAIL_ICON" )
+          db_icon=$( [ "$DB" = "200" ] && echo "$PASS_ICON" || echo "$FAIL_ICON" )
+
+          OVERALL="PASS"
+          if [ "$FE" != "200" ] || [ "$HE" != "200" ] || [ "$DB" != "200" ]; then
+            OVERALL="FAIL"
+          fi
+
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Deploy Verification Report
+
+          | Check | URL | Status | Result |
+          |-------|-----|--------|--------|
+          | Frontend | \`$FRONTEND_URL\` | $FE | $fe_icon |
+          | /health | \`$BACKEND_URL/health\` | $HE | $he_icon |
+          | /db-check | \`$BACKEND_URL/db-check\` | $DB | $db_icon |
+
+          **Overall: $OVERALL**
+
+          > Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          EOF
+
+          echo "=== Verification: $OVERALL ==="
+          if [ "$OVERALL" = "FAIL" ]; then
+            echo "::error::Deploy verification FAILED"
+            exit 1
+          fi
