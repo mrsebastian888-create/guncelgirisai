@@ -197,10 +197,9 @@ class SiteConfigCreate(BaseModel):
     theme: Optional[str] = "default"
 
 # ---------------------------------------------------------------------------
-# Health / Ops Endpoints (no /api prefix – root level)
+# Health / Ops Endpoints – available at both root and /api prefix
 # ---------------------------------------------------------------------------
-@app.get("/health")
-async def health():
+async def _health_response():
     mongo_ok, _ = await ping_mongo()
     return {
         "status": "healthy" if mongo_ok else "degraded",
@@ -209,12 +208,7 @@ async def health():
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-@app.get("/version")
-async def version():
-    return {"version": VERSION}
-
-@app.get("/db-check")
-async def db_check():
+async def _db_check_response():
     ok, latency = await ping_mongo()
     if not ok:
         return JSONResponse(
@@ -222,6 +216,32 @@ async def db_check():
             content={"status": "error", "detail": "MongoDB unreachable", "latency_ms": latency},
         )
     return {"status": "ok", "latency_ms": latency}
+
+# Root-level (direct access on Railway/Render/local)
+@app.get("/health")
+async def health():
+    return await _health_response()
+
+@app.get("/version")
+async def version():
+    return {"version": VERSION}
+
+@app.get("/db-check")
+async def db_check():
+    return await _db_check_response()
+
+# /api-prefixed (Kubernetes ingress / Vercel rewrites)
+@api_router.get("/health")
+async def api_health():
+    return await _health_response()
+
+@api_router.get("/version")
+async def api_version():
+    return {"version": VERSION}
+
+@api_router.get("/db-check")
+async def api_db_check():
+    return await _db_check_response()
 
 # ---------------------------------------------------------------------------
 # API Routes – Status Checks
